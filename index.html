@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#10131a">
+<title>AK-74 3D</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; touch-action: none; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #10131a; color: #fff; font-family: system-ui, sans-serif; }
+  #stage { position: fixed; left: 50%; top: 50%; width: 100vw; height: 100vh; transform: translate(-50%, -50%); transform-origin: center; overflow: hidden; }
+  #stage.rot90 { width: 100vh; height: 100vw; transform: translate(-50%, -50%) rotate(90deg); }
+  #stage.rot180 { transform: translate(-50%, -50%) rotate(180deg); }
+  #stage.rot270 { width: 100vh; height: 100vw; transform: translate(-50%, -50%) rotate(270deg); }
+  canvas { display: block; width: 100%; height: 100%; }
+  #hud { position: absolute; top: max(10px, env(safe-area-inset-top)); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; pointer-events: none; font-size: 13px; }
+  .pill { background: rgba(16, 19, 26, 0.75); border: 1px solid rgba(255,255,255,0.18); padding: 6px 10px; border-radius: 10px; }
+  #topBtns { display: flex; gap: 6px; pointer-events: auto; }
+  button { background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.25); border-radius: 12px; padding: 8px 10px; font-weight: 600; }
+  button:active { background: rgba(255,255,255,0.3); }
+  #crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); pointer-events: none; }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(255,255,255,0.9); }
+  #crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  #crosshair::after { left: 0; top: 8px; width: 18px; height: 2px; }
+  #stickZone { position: absolute; left: 18px; bottom: 22px; width: 128px; height: 128px; border-radius: 50%; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.22); }
+  #stickKnob { position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; margin: -25px; border-radius: 50%; background: rgba(255,255,255,0.38); }
+  #lookZone { position: absolute; left: 40%; top: 56px; right: 0; bottom: 0; }
+  #actions { position: absolute; right: 18px; bottom: 22px; display: grid; grid-template-columns: repeat(2, 74px); gap: 10px; }
+  #actions button { height: 54px; font-size: 13px; }
+  #fireBtn { grid-column: span 2; height: 68px; background: rgba(239, 68, 68, 0.78); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="hud">
+    <div class="pill">Очки: <span id="score">0</span> | Волна: <span id="wave">1</span> | АК-74: <span id="ammo">30</span>/30</div>
+    <div id="topBtns">
+      <button id="rotBtn">0°</button>
+      <button id="fsBtn">Экран</button>
+    </div>
+  </div>
+  <div id="crosshair"></div>
+  <div id="lookZone"></div>
+  <div id="stickZone"><div id="stickKnob"></div></div>
+  <div id="actions">
+    <button id="adsBtn">Прицел</button>
+    <button id="reloadBtn">Заряд</button>
+    <button id="fireBtn">ОГОНЬ</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'https://unpkg.com';
+
+const stage = document.getElementById('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+stage.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x161b26);
+scene.fog = new THREE.Fog(0x161b26, 18, 60);
+
+const camera = new THREE.PerspectiveCamera(72, 1, 0.05, 100);
+scene.add(camera);
+
+scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1f2937, 1.1));
+const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+dir.position.set(12, 20, 10);
+scene.add(dir);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(56, 56),
+  new THREE.MeshStandardMaterial({ color: 0x262d3d, roughness: 0.9 })
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+scene.add(new THREE.GridHelper(56, 28, 0x4b5563, 0x333c4f));
+
+const crateMat = new THREE.MeshStandardMaterial({ color: 0x5c4b3b, roughness: 0.85 });
+[[-6, 1, -10], [7, 1, -14], [0, 1, -20], [-10, 1, -22], [11, 1, -24]].forEach(([x, y, z]) => {
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2.4, 2, 2.4), crateMat);
+  box.position.set(x, y, z);
+  scene.add(box);
+});
+
+const gun = new THREE.Group();
+const steel = new THREE.MeshStandardMaterial({ color: 0x252a34, metalness: 0.7, roughness: 0.35 });
+const wood = new THREE.MeshStandardMaterial({ color: 0x7c4322, roughness: 0.7 });
+const body = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.42), steel);
+const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.36, 10), steel);
+barrel.rotation.x = Math.PI / 2;
+barrel.position.set(0, 0.018, -0.36);
+const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.22), wood);
+handguard.position.set(0, 0.005, -0.22);
+const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.085, 0.24), wood);
+stock.position.set(0, -0.015, 0.28);
+const mag = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.2, 0.075), new THREE.MeshStandardMaterial({ color: 0x8f3f1d, roughness: 0.6 }));
+mag.position.set(0, -0.12, -0.06);
+mag.rotation.x = 0.22;
+gun.add(body, barrel, handguard, stock, mag);
+gun.position.set(0.22, -0.2, -0.45);
+camera.add(gun);
+
+let rotIndex = 0;
+const angles =;
+const rotBtn = document.getElementById('rotBtn');
+
+function updateSize() {
+  const w = stage.clientWidth || window.innerWidth;
+  const h = stage.clientHeight || window.innerHeight;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+}
+
+rotBtn.addEventListener('click', () => {
+  rotIndex = (rotIndex + 1) % 4;
+  stage.className = angles[rotIndex] ? `rot${angles[rotIndex]}` : '';
+  rotBtn.textContent = `${angles[rotIndex]}°`;
+  updateSize();
+});
+
+document.getElementById('fsBtn').addEventListener('click', () => {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+  else document.exitFullscreen?.();
+});
+
+window.addEventListener('resize', updateSize);
+updateSize();
+
+let audioCtx;
+function playShot() {
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const now = audioCtx.currentTime;
+  const buf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.11, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (data.length * 0.28));
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buf;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(950, now);
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.35, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+  noise.connect(filter).connect(gain).connect(audioCtx.destination);
+  noise.start(now);
+}
+
+let yaw = 0, pitch = 0, ammo = 30, reloading = false, firing = false, ads = false;
+let score = 0, wave = 1, lastShot = 0, recoil = 0;
+const pos = new THREE.Vector3(0, 1.65, 6);
+const enemies = [];
+const enemyMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.5 });
+
+function spawnWave(count) {
+  for (let i = 0; i < count; i++) {
+    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 1.0, 6, 10), enemyMat.clone());
+    mesh.position.set((Math.random() - 0.5) * 30, 0.95, -14 - Math.random() * 24);
+    mesh.userData = { hp: 3 };
+    scene.add(mesh);
+    enemies.push(mesh);
+  }
+}
+spawnWave(4);
+
+function syncHud() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('wave').textContent = wave;
+  document.getElementById('ammo').textContent = reloading ? '...' : ammo;
+}
+
+function reload() {
+  if (reloading || ammo === 30) return;
+  reloading = true;
+  syncHud();
+  setTimeout(() => { ammo = 30; reloading = false; syncHud(); }, 1100);
+}
+
+const raycaster = new THREE.Raycaster();
+function shoot() {
+  const now = performance.now();
+  if (reloading || now - lastShot < 105) return;
+  if (ammo <= 0) { reload(); return; }
+  lastShot = now;
+  ammo--;
+  recoil = Math.min(0.11, recoil + 0.045);
+  pitch = Math.min(1.1, pitch + (ads ? 0.009 : 0.016));
+  playShot();
+  syncHud();
+
+  raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hits = raycaster.intersectObjects(enemies, false);
+  if (hits.length) {
+    const target = hits[0].object;
+    target.userData.hp--;
+    target.material.color.setHex(0xf59e0b);
+    if (target.userData.hp <= 0) {
+      scene.remove(target);
+      enemies.splice(enemies.indexOf(target), 1);
+      score += 100;
+      if (!enemies.length) { wave++; spawnWave(3 + wave); }
+      syncHud();
+    }
+  }
+}
+
+function localDelta(dx, dy) {
+  const a = angles[rotIndex];
+  if (a === 90) return [dy, -dx];
+  if (a === 180) return [-dx, -dy];
+  if (a === 270) return [-dy, dx];
+  return [dx, dy];
+}
+
+let stickId = null, stickOrigin =, moveVec =;
+const stickZone = document.getElementById('stickZone');
+const stickKnob = document.getElementById('stickKnob');
+
+stickZone.addEventListener('pointerdown', e => {
+  stickId = e.pointerId;
+  stickOrigin = [e.clientX, e.clientY];
+  stickZone.setPointerCapture(e.pointerId);
+});
+stickZone.addEventListener('pointermove', e => {
+  if (e.pointerId !== stickId) return;
+  const [lx, ly] = localDelta(e.clientX - stickOrigin[0], e.clientY - stickOrigin[1]);
+  const dist = Math.hypot(lx, ly) || 1;
+  const clamped = Math.min(42, dist);
+  const nx = (lx / dist) * clamped;
+  const ny = (ly / dist) * clamped;
+  stickKnob.style.transform = `translate(${nx}px, ${ny}px)`;
+  moveVec = [nx / 42, ny / 42];
+});
+function resetStick(e) {
+  if (e.pointerId !== stickId) return;
